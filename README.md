@@ -11,6 +11,9 @@ Said Emil (calls, contacts, notifications, music) and
 [iMsg](https://github.com/Nikolaos-Gkionis/omarchy-imessage) by Nikolaos Gkionis
 (texts). Both are MIT licensed, and so is this.
 
+![The OmaiPhone dropdown on the bar, Calls tab with the keypad](docs/screenshots/panel.png)
+![The Messages card, names and texts blurred](docs/screenshots/messages.png)
+
 ## What it does
 
 A phone icon on the bar. Its badge counts missed calls and unread texts. Click
