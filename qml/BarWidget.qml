@@ -384,6 +384,17 @@ Panel {
             }
 
             Text {
+              visible: !!root.svc && root.svc.phoneAudioOn
+              textFormat: Text.PlainText
+              text: "Phone audio on"
+              color: root.accent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              width: parent.width
+            }
+
+            Text {
               visible: root.keyMissing
               textFormat: Text.PlainText
               text: "Your iPhone forgot this PC"
@@ -1016,6 +1027,18 @@ Panel {
           visible: root.tab === "Music" && !root.ringing
           width: parent.width
           spacing: Style.space(10)
+
+          Toggle {
+            width: parent.width
+            label: "Play phone audio here"
+            description: "YouTube, music and videos from the iPhone play through this PC. Turns off when the iPhone leaves or disconnects."
+            checked: root.svc ? root.svc.phoneAudioOn : false
+            enabled: !!root.svc && (root.svc.phoneAudioOn || !!root.caps.canPhoneAudio)
+            opacity: enabled ? 1 : 0.5
+            foreground: root.fg
+            fontFamily: root.fontFamily
+            onClicked: root.svc && root.svc.setPhoneAudio(!root.svc.phoneAudioOn)
+          }
 
           Text {
             visible: !root.svc || !root.svc.hasMedia

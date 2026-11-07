@@ -65,6 +65,9 @@ Item {
   readonly property bool mirrorOn: !!(mirror && mirror.enabled)
   readonly property var inbox: mirror && mirror.notifications ? mirror.notifications : []
   readonly property var media: mirror && mirror.media ? mirror.media : null
+  // The iPhone plays through this PC only while this is on. It turns itself off
+  // when the phone leaves, on Disconnect and on restart.
+  readonly property bool phoneAudioOn: !!(status && status.phoneAudio && status.phoneAudio.wanted)
   readonly property bool hasMedia: !!(media && media.available && (media.title || media.artist))
 
   // Bumped when a call starts ringing; the bar widget on the focused monitor opens.
@@ -97,6 +100,7 @@ Item {
     actionProcess.running = true
   }
 
+  function setPhoneAudio(on) { run(["phone-audio", on ? "on" : "off"]) }
   function setSetting(key, on) { run(["setting", key, on ? "on" : "off"]) }
   function refreshContacts() { if (!contactsProcess.running) contactsProcess.running = true }
   function refreshHistory() { if (!historyProcess.running) historyProcess.running = true }
