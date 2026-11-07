@@ -96,6 +96,9 @@ class Daemon:
     # ---- startup --------------------------------------------------------------
 
     def start(self):
+        # First and on its own: nothing that fails later may leave the
+        # iPhone free to take the user's sound.
+        self._start_speaker_guard()
         try:
             for path, ifaces in self.tel.gateways():
                 address = ifaces["org.pipewire.Telephony.AudioGateway1"].get("Address", "")
@@ -120,13 +123,12 @@ class Daemon:
                                       Gio.DBusSignalFlags.NONE, self._on_action, None)
         self._sync_audio()
         self._start_mirror()
-        self._start_speaker_guard()
 
     def _start_speaker_guard(self):
         try:
             self.speaker_guard = phoneaudio.Guard(bluez.system_bus(), log)
             self.speaker_guard.start()
-        except (bluez.BluetoothError, GLib.Error, OSError) as error:
+        except Exception as error:  # noqa: BLE001 - logged, the rest of the service still runs
             log(f"phone audio guard unavailable: {error}")
 
     def _start_mirror(self):

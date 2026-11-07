@@ -22,7 +22,8 @@ def guard(wanted=False):
         is_pinned=lambda address: address == "AA:AA:AA:AA:AA:AA",
         wanted=lambda: state["wanted"],
         set_wanted=lambda on: state.update(wanted=bool(on)),
-        drop=state["dropped"].append, schedule=lambda fn: fn())
+        drop=state["dropped"].append, schedule=lambda fn: fn(),
+        still_open=lambda device: len(state["dropped"]) < state.get("stubborn", 1))
     g.devices = {PHONE: "AA:AA:AA:AA:AA:AA", OTHER: "BB:BB:BB:BB:BB:BB"}
     return g, state
 
@@ -32,6 +33,18 @@ class GuardTests(unittest.TestCase):
         g, state = guard(wanted=False)
         g.transport_added(PHONE + "/sep1/fd0", SINK)
         self.assertEqual(state["dropped"], [PHONE])
+
+    def test_a_close_that_does_not_stick_is_retried(self):
+        g, state = guard(wanted=False)
+        state["stubborn"] = 3
+        g.transport_added(PHONE + "/sep1/fd0", SINK)
+        self.assertEqual(state["dropped"], [PHONE, PHONE, PHONE])
+
+    def test_retries_stop_after_a_few_tries(self):
+        g, state = guard(wanted=False)
+        state["stubborn"] = 99
+        g.transport_added(PHONE + "/sep1/fd0", SINK)
+        self.assertEqual(len(state["dropped"]), phoneaudio.CLOSE_TRIES)
 
     def test_speaker_link_stays_while_phone_audio_is_on(self):
         g, state = guard(wanted=True)

@@ -22,6 +22,8 @@ A2DP_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb"     # this PC's side
 A2DP_UUIDS = (A2DP_SOURCE_UUID, A2DP_SINK_UUID)
 TRANSPORT_IFACE = "org.bluez.MediaTransport1"
 FLAG_FILE = os.path.join(RUNTIME_DIR, "phone-audio")
+SETTLE_MS = 1500
+CLOSE_TRIES = 4
 
 
 def wanted(path=FLAG_FILE):
@@ -80,14 +82,17 @@ class Guard:
     """
 
     def __init__(self, bus, log, is_pinned=bluez.is_pinned, wanted=wanted, set_wanted=set_wanted,
-                 drop=None, schedule=None):
+                 drop=None, schedule=None, still_open=None):
         self.bus = bus
         self.log = log
         self.is_pinned = is_pinned
         self.wanted = wanted
         self.set_wanted = set_wanted
         self.drop = drop or self._drop
-        self.schedule = schedule or (lambda fn: GLib.idle_add(lambda: (fn(), False)[1]))
+        # A close sent while the iPhone is still setting the link up is
+        # accepted and then ignored, so wait for it to settle and check.
+        self.schedule = schedule or (lambda fn: GLib.timeout_add(SETTLE_MS, lambda: (fn(), False)[1]))
+        self.still_open = still_open or self._still_open
         self.devices = {}       # device path -> address
         self.subscriptions = []
 
@@ -145,7 +150,25 @@ class Guard:
         if self.wanted():
             return
         self.log("iPhone opened the speaker link while Phone audio is off; closing it")
-        self.schedule(lambda: self.drop(device))
+        self.schedule(lambda: self._close(device, CLOSE_TRIES))
+
+    def _close(self, device, tries):
+        if self.wanted():
+            return
+        self.drop(device)
+        if tries > 1:
+            self.schedule(lambda: self._recheck(device, tries - 1))
+
+    def _recheck(self, device, tries):
+        if self.still_open(device):
+            self.log("speaker link is still open; closing it again")
+            self._close(device, tries)
+
+    def _still_open(self, device_path):
+        try:
+            return bool(transports(bluez.managed_objects(self.bus), device_path))
+        except bluez.BluetoothError:
+            return False
 
     def device_connected(self, device_path, connected):
         if connected:
