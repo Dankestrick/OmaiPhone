@@ -21,12 +21,16 @@ it for a dropdown with five tabs:
 | Calls | Keypad, contacts (search by name or number) and recent calls. Every person has Call and Text buttons. |
 | Texts | Your latest conversations. Click one to open it in the Messages card. |
 | Alerts | The iPhone's notifications, with Clear and Clear all (they clear on the phone too). |
-| Music | What's playing on the iPhone, with previous, play/pause and next. |
-| Settings | Toggles for ringing, call pop-ups, noise suppression and pop-ups; battery and contacts; Sync contacts; Connect/Disconnect. |
+| Music | What's playing on the iPhone, with previous, play/pause and next. **Play phone audio here** sends the iPhone's sound (YouTube, music) to this PC until you turn it off or walk away. |
+| Settings | Toggles for ringing, call pop-ups, noise suppression and pop-ups; battery and contacts; Sync contacts; Connect/Disconnect; Pair again. |
 
 When a call comes in, the PC rings and the panel opens with Answer and Decline.
 During a call you get Mute, a keypad for menus, Hang up, and "Take call on this
 PC" for a call you started on the iPhone.
+
+Your iPhone keeps its own sound. The PC never takes your music or videos off
+your headphones unless you turn on Play phone audio here, and calls you answer
+on the iPhone stay on the iPhone.
 
 Right-click the icon (or bind a key, below) for the **Messages card**: a
 floating window in the middle of the screen for reading and sending texts,
