@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import ancs, audio, bluez, contacts, control, notifications, phone  # noqa: E402
+from . import ancs, audio, bluez, contacts, control, notifications, phone, phoneaudio  # noqa: E402
 from .telephony import Telephony, TelephonyError  # noqa: E402
 
 # Panel switches (Settings tab): config key -> default.
@@ -165,6 +165,15 @@ def collect_status(mask_numbers=False):
         "canMirror": bool(status["phone"] and status["phone"]["connected"]),
         "canControlMedia": mirror["state"] == "ready" and bool(mirror["media"].get("available")),
     }
+    on = False
+    if status["phone"] and status["phone"]["connected"]:
+        try:
+            on = phoneaudio.playing(bluez.system_bus(), status["phone"])
+        except bluez.BluetoothError:
+            on = False
+    status["phoneAudio"] = {"wanted": phoneaudio.wanted(), "on": on}
+    status["capabilities"]["canPhoneAudio"] = bool(status["phone"] and status["phone"]["connected"]
+                                                   and not audio.stay_disconnected())
     if mask_numbers:
         for c in status["calls"]:
             c["number"] = phone.mask(c["number"])
@@ -302,6 +311,26 @@ def cmd_connect(args):
     print("Connected. Calls can be made and received now.")
 
 
+def cmd_phone_audio(args):
+    """Let the iPhone play its sound through this PC, or stop it."""
+    bus = bluez.system_bus()
+    device = bluez.find_phone(bus)
+    if args.state == "off":
+        phoneaudio.set_wanted(False)
+        phoneaudio.disconnect(bus, device)
+        print("Phone audio is off. The iPhone keeps its sound.")
+        return
+    if audio.stay_disconnected() or not device["connected"]:
+        raise UserError("Connect the iPhone first")
+    phoneaudio.set_wanted(True)
+    try:
+        phoneaudio.connect(bus, device)
+    except bluez.BluetoothError:
+        phoneaudio.set_wanted(False)
+        raise
+    print("Phone audio is on. It turns off when the iPhone leaves or disconnects.")
+
+
 def cmd_forget(_args):
     """Remove the saved iPhone from this PC. Its address stays saved."""
     bluez.forget(bluez.system_bus())
@@ -314,6 +343,7 @@ def cmd_disconnect(args):
     # Set before Disconnect returns. The texts daemon sees the drop and
     # would otherwise call Device.Connect again after its first 3 s wait.
     audio.set_stay_disconnected(True)
+    phoneaudio.set_wanted(False)
     # Trusted is what lets the iPhone open HFP, A2DP and MAP on its own.
     # Clearing it stops that. Blocked would mark the phone blocked in every
     # Bluetooth list and would stick if this program exited, so the phone
@@ -760,6 +790,9 @@ def build_parser():
     p.add_argument("--timeout", type=int, default=120)
     p.set_defaults(func=cmd_pair)
 
+    p = sub.add_parser("phone-audio", help="let the iPhone play its sound through this PC (turns off when it leaves)")
+    p.add_argument("state", choices=["on", "off"])
+    p.set_defaults(func=cmd_phone_audio)
     sub.add_parser("forget", help="remove the saved iPhone from this PC so it can be paired again").set_defaults(func=cmd_forget)
 
     for name, func, text in (("connect", cmd_connect, "connect the paired iPhone (HFP)"),
@@ -843,7 +876,7 @@ def build_parser():
     return parser
 
 
-ACTIONS = {"take", "noise", "call", "redial", "answer", "reject", "hangup", "tones", "mute", "volume", "connect", "disconnect", "forget"}
+ACTIONS = {"phone-audio", "take", "noise", "call", "redial", "answer", "reject", "hangup", "tones", "mute", "volume", "connect", "disconnect", "forget"}
 
 
 def journal(message):

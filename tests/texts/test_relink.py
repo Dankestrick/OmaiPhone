@@ -242,7 +242,10 @@ class ConnectSavedTests(unittest.TestCase):
                 return False
 
             async def call_connect(self):
-                calls.append("connect")
+                calls.append("connect-everything")
+
+            async def call_connect_profile(self, uuid):
+                calls.append(("connect-profile", uuid))
 
         async def device(address):
             calls.append(address)
@@ -256,7 +259,7 @@ class ConnectSavedTests(unittest.TestCase):
         asyncio.run(session._connect_saved())
         self.assertEqual(calls, [
             "74:D5:E8:00:00:01",
-            "connect",
+            ("connect-profile", "0000111f-0000-1000-8000-00805f9b34fb"),
             ("profiles", "74:D5:E8:00:00:01", False),
         ])
 
@@ -269,7 +272,7 @@ class ConnectSavedTests(unittest.TestCase):
             async def get_connected(self):
                 return False
 
-            async def call_connect(self):
+            async def call_connect_profile(self, uuid):
                 raise RuntimeError("Operation already in progress")
 
         async def device(address):

@@ -44,6 +44,7 @@ from store import Store, runtime_dir, shared_contacts_file
 # solicited. We advertise the UUID only. We do not subscribe to it, so
 # other apps' notifications are never read.
 _ANCS_UUID = "7905f431-b5ce-4e99-a40f-4b1e122d00d0"
+_HFP_AG_UUID = "0000111f-0000-1000-8000-00805f9b34fb"   # the iPhone's hands-free gateway
 # Failed downloads of one message before it is left as a preview.
 _MAX_DOWNLOAD_TRIES = 3
 # How many message handles to remember. A phone can announce a new handle
@@ -815,7 +816,9 @@ class BluetoothSession:
             connected = False
         if not connected:
             try:
-                await device.call_connect()
+                # Hands-free only. Device.Connect would also open the speaker
+                # link, and the iPhone moves its sound to the PC.
+                await device.call_connect_profile(_HFP_AG_UUID)
             except Exception as exc:
                 text = str(exc).lower()
                 # Connect from the panel can win the race. The link is up.
@@ -841,7 +844,7 @@ class BluetoothSession:
         except Exception:
             pass
         await asyncio.sleep(1.2)
-        await device.call_connect()
+        await device.call_connect_profile(_HFP_AG_UUID)
         for _ in range(8):
             try:
                 if await device.get_connected():

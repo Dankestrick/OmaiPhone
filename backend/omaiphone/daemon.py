@@ -11,7 +11,7 @@ import subprocess
 
 from gi.repository import Gio, GLib
 
-from . import audio, bluez, contacts, phone
+from . import audio, bluez, contacts, phone, phoneaudio
 from .control import Control
 from .events import ag_path_of
 from .mirror import Mirror, Toaster
@@ -91,6 +91,7 @@ class Daemon:
         self.mirror = Mirror(Toaster(self.tel.bus), log=log)
         self.control = Control(self.tel.bus, self.mirror)
         self.config_monitor = None
+        self.speaker_guard = None
 
     # ---- startup --------------------------------------------------------------
 
@@ -119,6 +120,14 @@ class Daemon:
                                       Gio.DBusSignalFlags.NONE, self._on_action, None)
         self._sync_audio()
         self._start_mirror()
+        self._start_speaker_guard()
+
+    def _start_speaker_guard(self):
+        try:
+            self.speaker_guard = phoneaudio.Guard(bluez.system_bus(), log)
+            self.speaker_guard.start()
+        except (bluez.BluetoothError, GLib.Error, OSError) as error:
+            log(f"phone audio guard unavailable: {error}")
 
     def _start_mirror(self):
         try:
@@ -457,6 +466,9 @@ def run():
         daemon.router.end_call()
         daemon.mirror.stop()
         daemon.control.unregister()
+        if daemon.speaker_guard:
+            daemon.speaker_guard.stop()
+        phoneaudio.set_wanted(False)
         loop.quit()
         return False
 
