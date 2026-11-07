@@ -51,6 +51,7 @@ Panel {
   readonly property var filteredContacts: filterContacts(contactQuery)
 
   readonly property bool bluetoothOff: !!(status && status.bluetooth && !status.bluetooth.powered)
+  readonly property bool keyMissing: !!(svc && String(svc.lastError).indexOf("br-connection-key-missing") >= 0)
 
   readonly property string statusLine: {
     if (!status) return "Starting"
@@ -137,6 +138,11 @@ Panel {
     if (!svc) return
     root.close()
     svc.openMessages("", "")
+  }
+
+  function pairAgain() {
+    root.run(["forget"])
+    root.openMessages()
   }
 
   // Each monitor has its own bar; only the one on the focused monitor opens for a call.
@@ -327,6 +333,17 @@ Panel {
               elide: Text.ElideRight
               width: parent.width
             }
+
+            Text {
+              visible: root.keyMissing
+              textFormat: Text.PlainText
+              text: "Your iPhone forgot this PC"
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+              width: parent.width
+            }
           }
         }
 
@@ -368,11 +385,12 @@ Panel {
           visible: root.phone !== null && !root.connected && !root.bluetoothOff
           width: parent.width
           iconText: "󰂱"
-          text: "Connect iPhone"
+          text: root.keyMissing ? "Pair again" : "Connect iPhone"
+          tooltipText: root.keyMissing ? "Forgets this iPhone on the PC and walks you through pairing it again" : ""
           foreground: root.fg
           fontFamily: root.fontFamily
           bordered: true
-          onClicked: root.run(["connect"])
+          onClicked: root.keyMissing ? root.pairAgain() : root.run(["connect"])
         }
 
         // ---------- A call: incoming, ringing out, or running ----------
@@ -1149,6 +1167,20 @@ Panel {
               opacity: enabled ? 1 : 0.5
               onClicked: root.run([root.connected ? "disconnect" : "connect"])
             }
+          }
+
+          Button {
+            width: parent.width
+            iconText: "󰂱"
+            text: "Pair again"
+            tooltipText: "Forgets this iPhone on the PC and walks you through pairing it again"
+            foreground: root.fg
+            fontFamily: root.fontFamily
+            fontSize: Style.font.bodySmall
+            bordered: true
+            enabled: root.phone !== null
+            opacity: enabled ? 1 : 0.5
+            onClicked: root.pairAgain()
           }
         }
 

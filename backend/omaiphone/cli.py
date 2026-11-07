@@ -302,6 +302,12 @@ def cmd_connect(args):
     print("Connected. Calls can be made and received now.")
 
 
+def cmd_forget(_args):
+    """Remove the saved iPhone from this PC. Its address stays saved."""
+    bluez.forget(bluez.system_bus())
+    print("Removed the saved iPhone from this PC. Pair it again to reconnect.")
+
+
 def cmd_disconnect(args):
     bus = bluez.system_bus()
     device = bluez.find_phone(bus, args.address)
@@ -754,6 +760,8 @@ def build_parser():
     p.add_argument("--timeout", type=int, default=120)
     p.set_defaults(func=cmd_pair)
 
+    sub.add_parser("forget", help="remove the saved iPhone from this PC so it can be paired again").set_defaults(func=cmd_forget)
+
     for name, func, text in (("connect", cmd_connect, "connect the paired iPhone (HFP)"),
                              ("disconnect", cmd_disconnect, "disconnect the iPhone")):
         p = sub.add_parser(name, help=text)
@@ -835,7 +843,7 @@ def build_parser():
     return parser
 
 
-ACTIONS = {"take", "noise", "call", "redial", "answer", "reject", "hangup", "tones", "mute", "volume", "connect", "disconnect"}
+ACTIONS = {"take", "noise", "call", "redial", "answer", "reject", "hangup", "tones", "mute", "volume", "connect", "disconnect", "forget"}
 
 
 def journal(message):

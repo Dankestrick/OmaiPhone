@@ -153,6 +153,30 @@ def disconnect(bus, device):
     _call(bus, device["path"], DEVICE_IFACE, "Disconnect")
 
 
+def forget(bus, address=None):
+    """Remove the saved iPhone from BlueZ. The address in config stays.
+
+    Only that one device is removed. Any other address is refused, and so is
+    a call when no iPhone has been saved.
+    """
+    saved = pinned_address()
+    if not saved:
+        raise BluetoothError("no iPhone is saved")
+    if address is not None and address.lower() != saved.lower():
+        raise BluetoothError("that device is not the saved iPhone")
+    found = [d for d in devices(bus) if str(d.get("address") or "").lower() == saved.lower()]
+    if len(found) != 1:
+        raise BluetoothError("the saved iPhone is not paired")
+    device = found[0]
+    if device["address"].lower() != saved.lower():
+        raise BluetoothError("that device is not the saved iPhone")
+    if device["connected"]:
+        disconnect(bus, device)
+    adapter_path, _props = adapter(bus)
+    _call(bus, adapter_path, ADAPTER_IFACE, "RemoveDevice",
+          GLib.Variant("(o)", (device["path"],)), timeout=25000)
+
+
 def set_property(bus, path, iface, name, value):
     _call(bus, path, "org.freedesktop.DBus.Properties", "Set", GLib.Variant("(ssv)", (iface, name, value)))
 

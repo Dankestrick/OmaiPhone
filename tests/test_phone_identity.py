@@ -62,6 +62,74 @@ class PinnedPhoneTests(unittest.TestCase):
         self.assertFalse(bluez.is_pinned("", bus=object()))
 
 
+class ForgetTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {}
+        self.calls = []
+        self.disconnected = []
+        patches = [
+            mock.patch.object(bluez.audio, "load_config", lambda *a, **k: dict(self.config)),
+            mock.patch.object(bluez.audio, "save_config", lambda config, *a, **k: self.config.update(config)),
+            mock.patch.object(bluez, "adapter", lambda bus: ("/org/bluez/hci0", {})),
+            mock.patch.object(bluez, "disconnect", side_effect=lambda bus, device: self.disconnected.append(device["path"])),
+            mock.patch.object(bluez, "_call", side_effect=self._record),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _record(self, bus, path, iface, method, args=None, reply=None, timeout=25000):
+        self.calls.append((path, iface, method, None if args is None else args.unpack(), timeout))
+
+    def test_forget_removes_only_the_pinned_phone(self):
+        pad = {"path": "/org/bluez/hci0/dev_CC", "address": "CC:CC:CC:CC:CC:CC", "name": "DualSense",
+               "paired": True, "connected": True, "phone": False}
+        mine = dict(MINE, connected=True)
+        self.config["phoneAddress"] = MINE["address"]
+        with mock.patch.object(bluez, "devices", lambda bus, phones_only=False: [OTHER, pad, mine]):
+            bluez.forget("bus")
+        self.assertEqual(self.disconnected, [MINE["path"]])
+        self.assertEqual(self.calls, [(
+            "/org/bluez/hci0", bluez.ADAPTER_IFACE, "RemoveDevice", (MINE["path"],), 25000,
+        )])
+        self.assertEqual(self.config["phoneAddress"], MINE["address"])
+
+    def test_forget_skips_disconnect_when_the_phone_is_already_down(self):
+        self.config["phoneAddress"] = MINE["address"].lower()
+        down = dict(MINE, connected=False)
+        with mock.patch.object(bluez, "devices", lambda bus, phones_only=False: [down]):
+            bluez.forget("bus", MINE["address"])
+        self.assertEqual(self.disconnected, [])
+        self.assertEqual(self.calls[0][3], (MINE["path"],))
+        self.assertEqual(self.config["phoneAddress"], MINE["address"].lower())
+
+    def test_forget_refuses_any_other_device(self):
+        self.config["phoneAddress"] = MINE["address"]
+        with mock.patch.object(bluez, "devices", lambda bus, phones_only=False: [MINE, OTHER]):
+            with self.assertRaises(bluez.BluetoothError):
+                bluez.forget("bus", OTHER["address"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.disconnected, [])
+        self.assertEqual(self.config["phoneAddress"], MINE["address"])
+
+    def test_forget_refuses_when_nothing_is_pinned(self):
+        with mock.patch.object(bluez, "devices", lambda bus, phones_only=False: [MINE]):
+            with self.assertRaises(bluez.BluetoothError):
+                bluez.forget("bus")
+        self.assertEqual(self.calls, [])
+        self.assertNotIn("phoneAddress", self.config)
+
+    def test_cli_forget_asks_for_the_saved_phone_only(self):
+        from types import SimpleNamespace
+        from omaiphone import cli
+        seen = []
+        with mock.patch.object(cli.bluez, "system_bus", return_value="bus"), \
+                mock.patch.object(cli.bluez, "forget", side_effect=lambda bus, address=None: seen.append((bus, address))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_forget(SimpleNamespace())
+        self.assertEqual(seen, [("bus", None)])
+
+
 class PairingAgentTests(unittest.TestCase):
     def test_just_works_pairing_is_rejected(self):
         agent = bluez.PairingAgent(None, confirm=lambda *_: True)

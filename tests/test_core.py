@@ -569,7 +569,7 @@ class CliParserTests(unittest.TestCase):
     def test_every_command_parses(self):
         from omaiphone.cli import build_parser
         parser = build_parser()
-        for argv in (["status", "--json"], ["devices"], ["pair"], ["connect"], ["disconnect"],
+        for argv in (["status", "--json"], ["devices"], ["pair"], ["forget"], ["connect"], ["disconnect"],
                      ["call", "+43660"], ["call", "-"], ["answer"], ["reject"], ["hangup"], ["redial"], ["take"],
                      ["tones", "1"], ["tones", "-"], ["mute", "on"], ["noise", "off"], ["notifications", "off"], ["ringtone", "on"],
                      ["contacts", "list", "--json"], ["history", "sync"], ["history", "--json"], ["history", "seen"], ["volume", "50"], ["watch"], ["daemon"], ["diagnostics"]):
