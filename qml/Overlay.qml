@@ -951,7 +951,7 @@ Item {
 
                       Rectangle {
                         id: bubble
-                        radius: Style.space(8)
+                        radius: Style.cornerRadius > 0 ? Style.space(8) : 0
                         color: direction === "out" ? root.selectedBackground : root.incomingBubble
                         width: bodyText.width + Style.space(20)
                         height: bodyText.implicitHeight + Style.space(14)
@@ -1045,7 +1045,7 @@ Item {
             Layout.fillWidth: true
             visible: root.composeFocus && root.recipientLabel().length > 0
             implicitHeight: toName.implicitHeight + Style.space(12)
-            radius: Style.space(4)
+            radius: Style.cornerRadius > 0 ? Style.space(4) : 0
             color: root.selectedBackground
 
             Text {
