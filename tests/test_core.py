@@ -564,6 +564,30 @@ class StdinSecretTests(unittest.TestCase):
         self.assertIn("write(line)", service)
         self.assertNotIn("job.stdin", service.split("actionProcess.command", 1)[1].split("\n", 1)[0])
 
+    def test_pair_again_confirms_and_opens_only_after_forget(self):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "qml", "BarWidget.qml")) as handle:
+            bar = handle.read()
+        with open(os.path.join(root, "qml", "Service.qml")) as handle:
+            service = handle.read()
+        self.assertIn("Forget this iPhone on the PC and pair it again?", bar)
+        self.assertIn("root.keyMissing ? root.askPairAgain()", bar)
+        self.assertEqual(bar.count("onClicked: root.askPairAgain()"), 1)
+        self.assertNotIn("onClicked: root.pairAgain()", bar)
+        body = bar[bar.index("function pairAgain()"):bar.index("function finishPairAgain()")]
+        self.assertIn('run(["forget"])', body)
+        self.assertNotIn("openMessages()", body)
+        finish = bar[bar.index("function finishPairAgain()"):bar.index("function onFocusedMonitor()")]
+        self.assertIn("forgetFinished", finish)
+        self.assertIn("root.phone", finish)
+        self.assertIn("svc.lastError", finish)
+        self.assertIn("openMessages()", finish)
+        self.assertIn("signal actionFinished(string command, int code)", service)
+        start = service.index("onExited: function(exitCode)")
+        exited = service[start:service.index("stdout: SplitParser", start)]
+        self.assertIn("root.actionFinished(name, code)", exited)
+        self.assertLess(exited.index("root.actionFinished(name, code)"), exited.index("root.pump()"))
+
 
 class CliParserTests(unittest.TestCase):
     def test_every_command_parses(self):

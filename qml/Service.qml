@@ -76,6 +76,8 @@ Item {
   // Actions run one after another so a quick second click is not lost.
   // Each job is {args, stdin}. stdin is empty unless the value must stay off argv.
   property var queue: []
+  // command is the first CLI argument (forget, connect, …), code is its exit code.
+  signal actionFinished(string command, int code)
 
   function run(args, stdin) {
     lastError = ""
@@ -90,6 +92,7 @@ Item {
     // Contact sync and connecting can take a while over Bluetooth.
     actionProcess.stdinText = job.stdin
     actionProcess.stdinEnabled = job.stdin !== ""
+    actionProcess.actionName = String(job.args && job.args.length ? job.args[0] : "")
     actionProcess.command = root.ctl(120, job.args)
     actionProcess.running = true
   }
@@ -176,6 +179,7 @@ Item {
     id: actionProcess
     // One stdin line for call/tones. Cleared as soon as it is written.
     property string stdinText: ""
+    property string actionName: ""
     onStarted: {
       if (stdinText === "") return
       var line = stdinText
@@ -183,10 +187,14 @@ Item {
       write(line)
       stdinEnabled = false
     }
-    onExited: {
+    onExited: function(exitCode) {
+      var name = actionName
+      var code = exitCode
       stdinText = ""
       stdinEnabled = false
+      actionName = ""
       if (!statusOnceProcess.running) statusOnceProcess.running = true
+      root.actionFinished(name, code)
       root.pump()
     }
     stdout: SplitParser { onRead: function(line) {} }

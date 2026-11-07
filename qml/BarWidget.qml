@@ -44,6 +44,9 @@ Panel {
     { value: "Settings", label: "", icon: "󰒓", tooltip: "Settings" }
   ]
   property string tab: "Calls"
+  property bool pairConfirmOpen: false
+  property bool pairAfterForget: false
+  property bool forgetFinished: false
   property string dialView: "keypad"      // keypad | contacts | recent
   property string dialNumber: ""
   property string contactQuery: ""
@@ -140,8 +143,31 @@ Panel {
     svc.openMessages("", "")
   }
 
+  function askPairAgain() {
+    if (!svc) return
+    pairConfirm.selectedIndex = 1
+    pairConfirmOpen = true
+  }
+
   function pairAgain() {
+    pairConfirmOpen = false
+    pairAfterForget = true
+    forgetFinished = false
     root.run(["forget"])
+  }
+
+  // The Messages card is the pairing walkthrough. Open it only after forget
+  // has exited cleanly and the panel no longer shows a paired phone.
+  function finishPairAgain() {
+    if (!pairAfterForget || !forgetFinished || !svc) return
+    if (svc.lastError !== "") {
+      pairAfterForget = false
+      forgetFinished = false
+      return
+    }
+    if (root.phone) return
+    pairAfterForget = false
+    forgetFinished = false
     root.openMessages()
   }
 
@@ -168,6 +194,27 @@ Panel {
     function onCallStateChanged() {
       if (root.svc.callState === "idle") root.keypadOpen = false
     }
+    function onActionFinished(command, exitCode) {
+      if (command !== "forget" || !root.pairAfterForget) return
+      Qt.callLater(function() {
+        if (!root.pairAfterForget || !root.svc) return
+        if (exitCode !== 0 || root.svc.lastError !== "") {
+          root.pairAfterForget = false
+          root.forgetFinished = false
+          return
+        }
+        root.forgetFinished = true
+        root.finishPairAgain()
+      })
+    }
+    function onPhoneChanged() {
+      root.finishPairAgain()
+    }
+  }
+
+  onPairConfirmOpenChanged: {
+    if (pairConfirmOpen) pairConfirm.forceActiveFocus()
+    else if (opened) keyCatcher.forceActiveFocus()
   }
 
   onOpenedChanged: {
@@ -179,6 +226,7 @@ Panel {
       if (tab === "Calls" && dialView === "recent" && missed > 0) run(["history", "seen"])
     } else {
       contactQuery = ""
+      pairConfirmOpen = false
     }
   }
 
@@ -246,7 +294,8 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      blocked: numberField.activeFocus || contactSearch.activeFocus
+      focus: !root.pairConfirmOpen
+      blocked: numberField.activeFocus || contactSearch.activeFocus || root.pairConfirmOpen
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onMoveRequested: function(dx, dy) {
@@ -390,7 +439,7 @@ Panel {
           foreground: root.fg
           fontFamily: root.fontFamily
           bordered: true
-          onClicked: root.keyMissing ? root.pairAgain() : root.run(["connect"])
+          onClicked: root.keyMissing ? root.askPairAgain() : root.run(["connect"])
         }
 
         // ---------- A call: incoming, ringing out, or running ----------
@@ -1180,7 +1229,7 @@ Panel {
             bordered: true
             enabled: root.phone !== null
             opacity: enabled ? 1 : 0.5
-            onClicked: root.pairAgain()
+            onClicked: root.askPairAgain()
           }
         }
 
@@ -1195,6 +1244,24 @@ Panel {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+      }
+
+      ConfirmDialog {
+        id: pairConfirm
+        anchors.fill: parent
+        z: 20
+        opened: root.pairConfirmOpen
+        focus: opened
+        message: "Forget this iPhone on the PC and pair it again?"
+        confirmText: "Pair again"
+        foreground: root.fg
+        fontFamily: root.fontFamily
+        cornerRadius: Style.cornerRadius
+        Keys.onPressed: function(event) {
+          if (handleKey(event)) event.accepted = true
+        }
+        onCanceled: root.pairConfirmOpen = false
+        onConfirmed: root.pairAgain()
       }
     }
   }
