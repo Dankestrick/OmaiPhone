@@ -216,6 +216,17 @@ class RelinkTests(unittest.TestCase):
 class ConnectSavedTests(unittest.TestCase):
     def _session(self):
         session = bluetooth.BluetoothSession(FakeStore(), lambda event: None)
+
+        async def phones():
+            # These tests are a paired phone. A missing bond is covered in test_pairing.
+            return [{
+                "address": "74:D5:E8:00:00:01",
+                "name": "iPhone",
+                "paired": True,
+                "connected": False,
+            }]
+
+        session._phone_dicts = phones
         return session
 
     def test_held_never_asks_bluez_to_connect(self):

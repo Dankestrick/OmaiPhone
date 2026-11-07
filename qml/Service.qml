@@ -264,6 +264,7 @@ Item {
   property string phoneAddress: ""
   property string ownNumber: ""
   property string pairCode: ""
+  property string pairPhoneName: ""
   property bool pairFallback: false
   property bool notifyBody: false
   property bool bluetoothReady: false
@@ -314,7 +315,12 @@ Item {
 
   function applyTextStatus(status) {
     if (!status) return
-    root.textState = status.state || "not_paired"
+    var next = status.state || "not_paired"
+    if (next === "scanning" || next === "pairing" || next === "connected")
+      root.textError = ""
+    // Set the state before clearing the code, so the card can leave the
+    // code screen in the same update instead of sticking on a stale code.
+    root.textState = next
     root.detail = status.detail || ""
     root.phoneName = status.phoneName || ""
     root.phoneAddress = status.phoneAddress || ""
@@ -323,7 +329,10 @@ Item {
     root.notifyBody = status.notifyBody === true
     root.pairFallback = status.pairFallback === true
     root.bluetoothReady = status.bluetoothReady === true
-    if (root.textState !== "pairing") root.pairCode = ""
+    if (next !== "pairing") {
+      root.pairCode = ""
+      root.pairPhoneName = ""
+    }
   }
 
   function fill(model, rows, fields) {
@@ -354,6 +363,7 @@ Item {
     if (event.event === "ready" || event.event === "status") {
       root.applyTextStatus(event.status)
     } else if (event.event === "pair-code") {
+      root.pairPhoneName = event.name || root.phoneName || "iPhone"
       root.pairCode = event.code || ""
       root.textState = "pairing"
     } else if (event.event === "error") {

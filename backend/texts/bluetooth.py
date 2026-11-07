@@ -234,11 +234,36 @@ def _read_adapter_class() -> tuple[int, int] | None:
     return major, minor
 
 
+# Logged once per process. btmgmt class often returns status 0x14 for a
+# normal user, and saying so on every pair attempt would flood the log.
+_class_refused = False
+
+UNPAIRED_DETAIL = "This iPhone is not paired. Scan to pair it again."
+
+
+def saved_bond_missing(address: str, devices: list[dict]) -> bool:
+    """True when an address is saved but BlueZ has no paired device for it.
+
+    A missing device counts. The address is not cleared: the calls side still
+    checks that pin, and a scan pairs the same phone again.
+    """
+    saved = (address or "").strip().upper()
+    if not saved:
+        return False
+    for device in devices:
+        if str(device.get("address") or "").upper() == saved and device.get("paired"):
+            return False
+    return True
+
+
 def _set_adapter_class(major: int, minor: int) -> bool:
     """Ask BlueZ to present this computer as a given device class.
 
-    btmgmt runs as your user here. Root is not required.
+    btmgmt may refuse this for a normal user (status 0x14, Permission Denied).
+    That refusal is logged once. Pairing does not need the class change:
+    numeric comparison still completes.
     """
+    global _class_refused
     try:
         result = subprocess.run(
             ["btmgmt", "--timeout", "3", "class", str(major), str(minor)],
@@ -249,7 +274,14 @@ def _set_adapter_class(major: int, minor: int) -> bool:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
-    return result.returncode == 0
+    output = f"{result.stdout or ''} {result.stderr or ''}".strip()
+    refused = result.returncode != 0 or "permission denied" in output.lower() or "0x14" in output.lower()
+    if not refused:
+        return True
+    if not _class_refused:
+        _class_refused = True
+        print(f"adapter class change refused: {output or 'btmgmt failed'}", file=sys.stderr, flush=True)
+    return False
 
 
 class PairAgent(ServiceInterface):
@@ -398,6 +430,9 @@ class BluetoothSession:
         self._listening = False
         self._contacts_watching = False
         self._relinking = False
+        # Name of the phone in the pairing attempt, shown next to the code.
+        self._pairing_name = ""
+        self._devices: list[dict] = []
         # These must stay referenced. If Python collects them, new-text
         # alerts from the phone are silently dropped.
         self._obex_root = None
@@ -449,6 +484,9 @@ class BluetoothSession:
         """Open the message link, or wait if Disconnect is still on."""
         if not self.store.settings()["phoneAddress"]:
             return
+        # A saved address with no BlueZ bond must scan, not reconnect.
+        if self.state == "not_paired":
+            return
         if self._link_held():
             self.state = "phone_nearby"
             self.detail = HELD_DETAIL
@@ -495,7 +533,16 @@ class BluetoothSession:
     def _show_code(self, code: str) -> None:
         self.state = "pairing"
         self.detail = "Confirm this code on the iPhone too."
-        self.emit({"event": "pair-code", "code": str(code)})
+        name = self._pairing_name or self.store.settings()["phoneName"] or "iPhone"
+        # The code goes to the overlay only. It is not written to the log.
+        self.emit({"event": "pair-code", "code": str(code), "name": name})
+        self.push_status()
+
+    def _pairing_failed(self, exc: BaseException) -> None:
+        """Stop pairing. The saved address stays so the pin check still applies."""
+        self.detail = public_error(exc)
+        self.state = "not_paired"
+        self.emit({"event": "error", "message": self.detail})
         self.push_status()
 
     def confirm(self, accept: bool) -> None:
@@ -506,23 +553,30 @@ class BluetoothSession:
         """Remember an iPhone that BlueZ already has paired, and tell the overlay.
         Returns whether any phone was found, paired or not."""
         devices = await self._phone_dicts()
+        self._devices = devices
         self.emit({"event": "devices", "devices": devices})
+        saved = self.store.settings()["phoneAddress"].upper()
+        if saved:
+            # The bond can be gone on either side while the address is still
+            # saved. Do not call that phone_nearby, and do not replace the pin
+            # with a different phone that happens to be paired.
+            if saved_bond_missing(saved, devices):
+                if self.state != "scanning":
+                    self.state = "not_paired"
+                    self.detail = UNPAIRED_DETAIL
+                return bool(devices)
+            self.state = "phone_nearby"
+            self.detail = "iPhone is paired."
+            return True
         if not devices:
             return False
-        saved = self.store.settings()["phoneAddress"].upper()
-        chosen = None
-        for device in devices:
-            if device["address"].upper() == saved:
-                chosen = device
-                break
-        if chosen is None:
-            # Only a phone this PC has paired with can be saved. A nearby
-            # stranger's phone shows up in a scan too, and a name is easy to fake.
-            paired = [device for device in devices if device.get("paired")]
-            if not paired:
-                return True
-            chosen = next((device for device in paired if device.get("connected")), paired[0])
-            self.store.set_phone(chosen["address"], chosen["name"] or "iPhone")
+        # Only a phone this PC has paired with can be saved. A nearby
+        # stranger's phone shows up in a scan too, and a name is easy to fake.
+        paired = [device for device in devices if device.get("paired")]
+        if not paired:
+            return True
+        chosen = next((device for device in paired if device.get("connected")), paired[0])
+        self.store.set_phone(chosen["address"], chosen["name"] or "iPhone")
         # "connected" is reserved for a live message session. A Bluetooth
         # link alone means the phone is nearby and can be opened.
         self.state = "phone_nearby"
@@ -555,15 +609,24 @@ class BluetoothSession:
                 except DBusError:
                     pass
                 found = await self._adopt_paired_iphone()
-                if not self.store.settings()["phoneAddress"]:
-                    self.state = "not_paired"
-                    self.detail = "Select your iPhone to pair it." if found else "No phone found. Move it closer and scan again."
-                else:
-                    self.detail = "Select your iPhone."
+                self._finish_scan(found)
             except Exception as exc:
                 self.detail = public_error(exc)
                 self.emit({"event": "error", "message": self.detail})
             self.push_status()
+
+    def _finish_scan(self, found: bool) -> None:
+        """Leave scanning. A saved address with no BlueZ bond is not paired."""
+        address = self.store.settings()["phoneAddress"]
+        if not address or saved_bond_missing(address, self._devices):
+            self.state = "not_paired"
+            if not address:
+                self.detail = "Select your iPhone to pair it." if found else "No phone found. Move it closer and scan again."
+            else:
+                self.detail = UNPAIRED_DETAIL
+        elif self.state == "scanning":
+            self.state = "phone_nearby"
+            self.detail = "Select your iPhone."
 
     async def pair(self, address: str, explicit: bool) -> None:
         async with self.lock:
@@ -582,6 +645,7 @@ class BluetoothSession:
                     self._agent.expect(device.path)
                 await self._register_agent()
                 name = await self._device_name(device)
+                self._pairing_name = name
                 try:
                     if explicit:
                         await device.call_pair()
@@ -611,10 +675,7 @@ class BluetoothSession:
                 await self._start_advert()
                 await self._open_profiles(address, announce=False)
             except Exception as exc:
-                self.detail = public_error(exc)
-                self.state = "not_paired"
-                self.emit({"event": "error", "message": self.detail})
-                self.push_status()
+                self._pairing_failed(exc)
             finally:
                 await self._unregister_agent()
                 if self._agent:
@@ -804,6 +865,13 @@ class BluetoothSession:
         if self._link_held():
             self.state = "phone_nearby"
             self.detail = HELD_DETAIL
+            self.push_status()
+            return
+        devices = await self._phone_dicts()
+        self._devices = devices
+        if saved_bond_missing(address, devices):
+            self.state = "not_paired"
+            self.detail = UNPAIRED_DETAIL
             self.push_status()
             return
         self.state = "phone_nearby"
@@ -1317,17 +1385,23 @@ class BluetoothSession:
 
     async def _refresh_presence(self) -> None:
         settings = self.store.settings()
-        if not settings["phoneAddress"]:
+        address = settings["phoneAddress"]
+        if not address:
             self.state = "not_paired"
             self.detail = "Select your iPhone to pair."
             return
         try:
-            device = await self._device(settings["phoneAddress"])
-            connected = await device.get_connected()
+            devices = await self._phone_dicts()
         except Exception:
-            self.state = "phone_nearby"
-            self.detail = "The paired phone is not visible right now."
+            devices = []
+        self._devices = devices
+        if saved_bond_missing(address, devices):
+            if self.state not in ("pairing", "scanning"):
+                self.state = "not_paired"
+                self.detail = UNPAIRED_DETAIL
             return
+        match = next(device for device in devices if str(device.get("address") or "").upper() == address.upper())
+        connected = bool(match.get("connected"))
         self.state = "connected" if connected and self._map_path else "phone_nearby"
         if not self.detail:
             self.detail = "Phone nearby." if not connected else "Connected."

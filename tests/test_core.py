@@ -588,6 +588,29 @@ class StdinSecretTests(unittest.TestCase):
         self.assertIn("root.actionFinished(name, code)", exited)
         self.assertLess(exited.index("root.actionFinished(name, code)"), exited.index("root.pump()"))
 
+    def test_pairing_card_shows_the_code_and_leaves_it(self):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "qml", "Overlay.qml")) as handle:
+            overlay = handle.read()
+        with open(os.path.join(root, "qml", "Service.qml")) as handle:
+            service = handle.read()
+        self.assertIn("Does your iPhone show this code?", overlay)
+        self.assertIn("y / n", overlay)
+        self.assertIn("On your iPhone open Settings > Bluetooth and keep it open", overlay)
+        self.assertIn('visible: root.screen !== "code"', overlay)
+        self.assertNotIn("Pairing code  ", overlay)
+        follow = overlay[overlay.index("function followState"):overlay.index("function paneModel")]
+        self.assertIn('code && state === "pairing"', follow)
+        self.assertIn('state === "connected" || state === "waiting_for_switches"', follow)
+        self.assertIn('root.screen = "inbox"', follow)
+        self.assertIn('state === "not_paired"', follow)
+        self.assertIn('root.screen = "setup"', follow)
+        self.assertIn("root.svc.scan()", follow)
+        status = service[service.index("function applyTextStatus"):service.index("function fill")]
+        self.assertLess(status.index("root.textState = next"), status.index('root.pairCode = ""'))
+        self.assertIn('if (next !== "pairing")', status)
+        self.assertIn("root.pairPhoneName = event.name", service)
+
 
 class CliParserTests(unittest.TestCase):
     def test_every_command_parses(self):

@@ -85,10 +85,11 @@ Item {
     } catch (ignore) {
       payload = null
     }
-    // A saved phone retries the message link. A missing phone starts a scan.
+    // A phone BlueZ still has paired retries the message link. A saved
+    // address with no bond is not_paired: show setup and scan.
     if (root.svc && (root.svc.textState === "waiting_for_switches" || root.svc.textState === "phone_nearby"))
       root.svc.reconnect()
-    else if (root.screen === "setup" && root.svc)
+    else if (root.screen === "setup" && root.svc && root.svc.textState !== "scanning" && root.svc.textState !== "pairing")
       root.svc.scan()
     Qt.callLater(function() {
       keyCatcher.forceActiveFocus()
@@ -114,17 +115,42 @@ Item {
       root.screen = "setup"
       return
     }
-    if (root.svc.pairCode) {
+    var state = root.svc.textState
+    var code = root.svc.pairCode
+    // The code screen exists only while a code is waiting to be confirmed.
+    if (code && state === "pairing") {
       root.screen = "code"
+      return
+    }
+    if (root.screen === "code") {
+      // Pairing finished, or the phone rejected it. Do not leave the code up.
+      if (state === "connected" || state === "waiting_for_switches") {
+        root.screen = "inbox"
+        root.rebuildShown()
+        root.openSelectedThread()
+        return
+      }
+      root.screen = "setup"
+      root.rebuildShown()
+      if (!initial && state === "not_paired")
+        root.svc.scan()
       return
     }
     if (!initial && (root.screen === "contacts" || root.screen === "emoji"))
       return
-    if (root.svc.textState === "waiting_for_switches" && root.screen !== "inbox") {
+    if (state === "not_paired") {
+      var enterSetup = root.screen !== "setup"
+      root.screen = "setup"
+      root.rebuildShown()
+      if (!initial && enterSetup)
+        root.svc.scan()
+      return
+    }
+    if (state === "waiting_for_switches" && root.screen !== "inbox") {
       root.screen = "checklist"
       return
     }
-    if (root.svc.textState === "connected" && (initial || root.screen === "setup" || root.screen === "code" || root.screen === "checklist")) {
+    if (state === "connected" && (initial || root.screen === "setup" || root.screen === "code" || root.screen === "checklist")) {
       root.screen = "inbox"
       root.rebuildShown()
       root.openSelectedThread()
@@ -582,7 +608,13 @@ Item {
     target: root.svc
     ignoreUnknownSignals: true
     function onTextStateChanged() { if (root.opened) root.followState(false) }
-    function onPairCodeChanged() { if (root.opened && root.svc && root.svc.pairCode) root.screen = "code" }
+    function onPairCodeChanged() {
+      if (!root.opened || !root.svc) return
+      if (root.svc.pairCode && root.svc.textState === "pairing")
+        root.screen = "code"
+      else if (!root.svc.pairCode && root.screen === "code")
+        root.followState(false)
+    }
     function onThreadRevisionChanged() { if (root.screen === "inbox") root.rebuildShown() }
     function onDeviceRevisionChanged() { if (root.screen === "setup") root.rebuildShown() }
     function onContactRevisionChanged() { if (root.screen === "contacts") root.selected = 0 }
@@ -688,7 +720,10 @@ Item {
             else if (root.composeFocus) root.cancelCompose()
             else if (root.filterText) root.filterText = ""
             else if (root.screen === "contacts") root.screen = "inbox"
-            else if (root.screen === "code") root.svc && root.svc.cancelPair()
+            else if (root.screen === "code") {
+              if (root.svc) root.svc.cancelPair()
+              root.screen = "setup"
+            }
             else if (root.screen === "checklist" && root.svc && root.svc.threads.count > 0) root.screen = "inbox"
             else root.dismiss()
             event.accepted = true
@@ -784,8 +819,10 @@ Item {
           spacing: Style.space(8)
 
           // The example card puts the name in the middle, then a quiet status.
+          // The code screen is only the code, so this title stays hidden there.
           Text {
             Layout.fillWidth: true
+            visible: root.screen !== "code"
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
             text: "Messages"
@@ -797,15 +834,14 @@ Item {
 
           Text {
             Layout.fillWidth: true
+            visible: root.screen !== "code"
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             color: root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             text: {
-              if (root.screen === "code")
-                return "Pairing code  " + (root.svc ? root.svc.pairCode : "")
               if (root.screen === "checklist")
                 return "On the iPhone open Bluetooth, tap this computer, then turn on Show Message Notifications and Sync Contacts."
               if (root.screen === "emoji")
@@ -813,9 +849,22 @@ Item {
               if (root.screen === "contacts")
                 return "Choose who to text"
               if (root.screen === "setup")
-                return root.svc && root.svc.textState === "scanning" ? "Looking for your iPhone" : "Select your iPhone"
+                return "On your iPhone open Settings > Bluetooth and keep it open"
               return root.stateLabel() + (root.svc && root.svc.phoneName ? "  " + root.svc.phoneName : "")
             }
+          }
+
+          Text {
+            // A failed pair, including the phone's "Connection Unsuccessful".
+            Layout.fillWidth: true
+            visible: root.screen === "setup" && !!root.svc && root.svc.textError !== ""
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            text: root.svc ? root.svc.textError : ""
           }
 
           Text {
@@ -833,6 +882,7 @@ Item {
 
           Rectangle {
             Layout.fillWidth: true
+            visible: root.screen !== "code"
             Layout.preferredHeight: 1
             height: 1
             color: root.border
@@ -842,8 +892,63 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
+            Column {
+              id: codeBlock
+              visible: root.screen === "code"
+              anchors.centerIn: parent
+              width: parent.width - Style.space(32)
+              spacing: Style.space(10)
+
+              Text {
+                width: codeBlock.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                text: {
+                  var name = root.svc ? (root.svc.pairPhoneName || root.svc.phoneName) : ""
+                  return name || "iPhone"
+                }
+              }
+
+              Text {
+                width: codeBlock.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.title + Style.space(14)
+                font.bold: true
+                text: root.svc ? root.svc.pairCode : ""
+              }
+
+              Text {
+                width: codeBlock.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                text: "Does your iPhone show this code?"
+              }
+
+              Text {
+                width: codeBlock.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                text: "y / n"
+              }
+            }
+
             ListView {
               id: leftList
+              visible: root.screen !== "code"
               width: root.screen === "inbox" ? parent.width * 0.38 : parent.width
               height: parent.height
               clip: true
@@ -1137,7 +1242,7 @@ Item {
 
           Text {
             Layout.fillWidth: true
-            visible: !(root.screen === "inbox" && !root.composeFocus && !root.helpOn)
+            visible: root.screen !== "code" && !(root.screen === "inbox" && !root.composeFocus && !root.helpOn)
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: root.muted
