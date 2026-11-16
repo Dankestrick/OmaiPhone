@@ -103,6 +103,7 @@ class Guard:
         self._timer = None
         self._delay_ms = FIRST_MS
         self._leash_device = ""
+        self._error_logged = False   # one line per stuck stretch, not one a second
 
     def start(self):
         # A new session starts with the speaker off.
@@ -218,9 +219,10 @@ class Guard:
         except bluez.BluetoothError as error:
             # Wait out the second. Trying again in this turn is how a stuck
             # BlueZ call turns into a spin.
-            self.log(f"could not close the speaker link: {error}")
+            self._log_error(f"could not close the speaker link: {error}")
         if self.wanted() or not self._is_open(device):
             self._delay_ms = FIRST_MS
+            self._error_logged = False
             return
         self._arm(device)
 
@@ -228,9 +230,14 @@ class Guard:
         try:
             return bool(device_path) and bool(self.still_open(device_path))
         except bluez.BluetoothError as error:
-            self.log(f"could not check the speaker link: {error}")
+            self._log_error(f"could not check the speaker link: {error}")
             # Assume it is still there and try once more, a second from now.
             return True
+
+    def _log_error(self, text):
+        if not self._error_logged:
+            self._error_logged = True
+            self.log(text)
 
     def _still_open(self, device_path):
         # Let a BlueZ error reach _is_open. That path treats it as "still

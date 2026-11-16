@@ -170,6 +170,16 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(len(state["dropped"]), 3)
         self.assertLessEqual(checks["n"], 12)
 
+    def test_a_stuck_bluez_logs_once_not_every_second(self):
+        def drop(device):
+            raise bluez.BluetoothError("busy")
+
+        g, state, pump = guard(wanted=False, still_open=lambda _d: True, drop=drop)
+        g.transport_added(PHONE + "/sep3/fd0", {"UUID": phoneaudio.A2DP_UUID, "Device": PHONE})
+        pump.pump(6)
+        errors = [line for line in state["log"] if line.startswith("could not")]
+        self.assertEqual(len(errors), 1)
+
     def test_a_failed_lookup_does_not_stop_or_spin(self):
         g, state, pump = guard(wanted=False)
         g.still_open = g._still_open
