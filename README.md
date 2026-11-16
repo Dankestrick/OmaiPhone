@@ -30,7 +30,13 @@ PC" for a call you started on the iPhone.
 
 Your iPhone keeps its own sound. The PC never takes your music or videos off
 your headphones unless you turn on Play phone audio here, and calls you answer
-on the iPhone stay on the iPhone.
+on the iPhone stay on the iPhone. When the iPhone drifts in and out of range,
+OmaiPhone waits longer between tries (up to 2 minutes) so the link doesn't keep
+bouncing.
+
+If your own WirePlumber config lists `a2dp_source` in `bluez5.auto-connect` for
+every Bluetooth device, take it out. That setting makes PipeWire pull any
+phone's sound to the PC as soon as it connects. Speakers only need `a2dp_sink`.
 
 Right-click the icon (or bind a key, below) for the **Messages card**: a
 floating window in the middle of the screen for reading and sending texts,
