@@ -290,6 +290,7 @@ class StayDisconnectedTests(unittest.TestCase):
         with mock.patch.object(cli.bluez, "system_bus", return_value="bus"), \
                 mock.patch.object(cli.bluez, "find_phone", return_value=device), \
                 mock.patch.object(cli.audio, "set_stay_disconnected", side_effect=lambda value: order.append(("held", value))), \
+                mock.patch.object(cli.Gate, "reset", side_effect=lambda *_args: order.append("reset")), \
                 mock.patch.object(cli.bluez, "set_property", side_effect=prop), \
                 mock.patch.object(cli.bluez, "connect", side_effect=lambda *_: order.append("connect")), \
                 mock.patch.object(cli, "Telephony", return_value=Tel()), \
@@ -297,6 +298,7 @@ class StayDisconnectedTests(unittest.TestCase):
             cli.cmd_connect(SimpleNamespace(address=None))
         self.assertEqual(order, [
             ("held", False),
+            "reset",
             ("prop", "Trusted", True),
             "connect",
             ("gateway", MINE["address"]),

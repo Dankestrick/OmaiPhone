@@ -13,6 +13,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import ancs, audio, bluez, contacts, control, notifications, phone, phoneaudio  # noqa: E402
+from .linkpolicy import Gate  # noqa: E402
 from .telephony import Telephony, TelephonyError  # noqa: E402
 
 # Panel switches (Settings tab): config key -> default.
@@ -287,6 +288,9 @@ def cmd_connect(args):
     # Clear before the radio comes up, or the calls daemon treats this
     # connection as a surprise and drops it again.
     audio.set_stay_disconnected(False)
+    # Wake a texts retry that is sitting out a flap, and start that ladder
+    # over. Hands-free connects here, without waiting for the ladder.
+    Gate().reset()
     try:
         bluez.set_property(bus, device["path"], bluez.DEVICE_IFACE, "Trusted", GLib.Variant("b", True))
     except bluez.BluetoothError:
@@ -341,7 +345,7 @@ def cmd_disconnect(args):
     bus = bluez.system_bus()
     device = bluez.find_phone(bus, args.address)
     # Set before Disconnect returns. The texts daemon sees the drop and
-    # would otherwise call Device.Connect again after its first 3 s wait.
+    # would otherwise bring hands-free back up after the flap wait.
     audio.set_stay_disconnected(True)
     phoneaudio.set_wanted(False)
     # Trusted is what lets the iPhone open HFP, A2DP and MAP on its own.

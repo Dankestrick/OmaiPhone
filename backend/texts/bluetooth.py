@@ -64,12 +64,11 @@ _MAX_OBJECT_PATH = 240
 # The shared phone book is written by us, but only after a download. Refuse
 # to parse a file that has grown past the download cap.
 _MAX_CONTACTS_FILE = 2 * 1024 * 1024
-# Seconds between tries to get a dropped message link back. The last one
-# repeats until the phone is back in range. A panel Disconnect pauses the
-# loop (see _HOLD_POLL) until Connect.
-_RELINK_DELAYS = (3, 5, 10, 20, 30, 60)
 # How often to look at stayDisconnected while the user wants the phone down.
 _HOLD_POLL = 1
+# How often a flap wait looks up to see that Connect was pressed. The wait
+# itself is the ladder in omaiphone.linkpolicy (3, 6, 12, 24, 48, then 120).
+_GATE_SLICE = 1
 HELD_DETAIL = "Disconnected. Press Connect when you want the iPhone back."
 # dbus-next waits for a reply forever. A stuck obexd or BlueZ must not hold
 # self.lock, so every call gives up after these many seconds. Pairing waits
@@ -430,6 +429,9 @@ class BluetoothSession:
         self._listening = False
         self._contacts_watching = False
         self._relinking = False
+        # Test seam. The first real use builds a Gate so a restart of this
+        # process keeps the delay the previous one had saved.
+        self._flap_gate = None
         # Name of the phone in the pairing attempt, shown next to the code.
         self._pairing_name = ""
         self._devices: list[dict] = []
@@ -479,6 +481,50 @@ class BluetoothSession:
         from omaiphone.audio import set_stay_disconnected
 
         set_stay_disconnected(False)
+
+    def _gate(self):
+        """The flap ladder. This retry loop is the only automatic caller."""
+        if self._flap_gate is not None:
+            return self._flap_gate
+        self._backend_on_path()
+        from omaiphone.linkpolicy import Gate
+
+        self._flap_gate = Gate()
+        return self._flap_gate
+
+    async def _wait_gate(self) -> str:
+        """Wait out the current delay, one slice at a time.
+
+        Returns "now" when Connect resets the gate, "held" when Disconnect
+        is on, and "go" when the delay has passed. A zero delay still yields
+        once so a scan or a test can change the state before the next try.
+        """
+        gate = self._gate()
+        delay = gate.delay()
+        seen = gate.generation
+        left = delay if delay > 0 else 0
+        if delay <= 0:
+            await asyncio.sleep(0)
+        while left > 0:
+            step = _GATE_SLICE if left > _GATE_SLICE else left
+            await asyncio.sleep(step)
+            left -= step
+            gate.load()
+            if gate.generation != seen:
+                return "now"
+            if self._link_held() or not gate.allows_auto_connect():
+                return "held"
+        gate.load()
+        if gate.generation != seen:
+            return "now"
+        if self._link_held() or not gate.allows_auto_connect():
+            return "held"
+        return "go"
+
+    async def _stable_wait(self, since) -> None:
+        """Back to the short delay once this link has stayed up."""
+        await asyncio.sleep(self._gate().stable_wait())
+        self._gate().note_stable(since)
 
     def _arm_link(self) -> None:
         """Open the message link, or wait if Disconnect is still on."""
@@ -706,6 +752,9 @@ class BluetoothSession:
         # Usually obexd already closed it. If it did not, an open session
         # would block the new one (the iPhone allows only one).
         self._track(self._remove_session(old_path))
+        # A link that did not stay up lengthens the next wait. Disconnect
+        # does not: the user asked for the phone to stay down.
+        self._gate().mark_down()
         self.state = "phone_nearby"
         self.detail = HELD_DETAIL if self._link_held() else "The message link dropped. Reconnecting."
         self.push_status()
@@ -714,35 +763,49 @@ class BluetoothSession:
             self._track(self._relink())
 
     async def _relink(self) -> None:
-        """Retry the message link until it is back, slowing down over time.
+        """Retry the message link until it is back, waiting longer when it flaps.
 
         While stayDisconnected is set this only waits. Connect clears the
-        flag and the next pass opens the link, including after this process
-        is restarted.
+        flag, resets the gate, and the next pass opens the link at once,
+        including after this process is restarted. The radio call is
+        hands-free ConnectProfile. Device.Connect is not used here.
         """
         try:
-            attempt = 0
             # Connect just cleared the hold: open now, do not sit through the
-            # backoff that is meant for a link that dropped on its own.
+            # wait that is meant for a link that dropped on its own.
             woke = False
             while self._session_bus and not self._map_path:
-                if self._link_held():
+                gate = self._gate()
+                if self._link_held() or not gate.allows_auto_connect():
                     woke = True
                     await asyncio.sleep(_HOLD_POLL)
                     continue
                 if not woke:
-                    await asyncio.sleep(_RELINK_DELAYS[min(attempt, len(_RELINK_DELAYS) - 1)])
-                woke = False
-                attempt += 1
+                    outcome = await self._wait_gate()
+                    if outcome == "held":
+                        woke = True
+                        continue
+                    if outcome == "now":
+                        woke = True
+                if woke:
+                    self._gate().reset()
+                    woke = False
                 settings = self.store.settings()
                 if self._map_path or not settings["phoneAddress"]:
                     return
                 if self.state in ("pairing", "scanning"):
                     # Wait for pairing or the scan to finish, then try again.
                     continue
-                if self._link_held():
+                if self._link_held() or not self._gate().allows_auto_connect():
+                    woke = True
                     continue
                 await self._safe_reconnect()
+                if self._map_path:
+                    since = self._gate().mark_up()
+                    if since is not None:
+                        self._track(self._stable_wait(since))
+                else:
+                    self._gate().bump()
         finally:
             self._relinking = False
 

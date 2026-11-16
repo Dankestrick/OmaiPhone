@@ -19,11 +19,15 @@ from .notifications import RUNTIME_DIR
 
 A2DP_SOURCE_UUID = "0000110a-0000-1000-8000-00805f9b34fb"   # the phone's side
 A2DP_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb"     # this PC's side
-A2DP_UUIDS = (A2DP_SOURCE_UUID, A2DP_SINK_UUID)
+A2DP_UUID = "0000110d-0000-1000-8000-00805f9b34fb"          # Advanced Audio
+A2DP_UUIDS = (A2DP_SOURCE_UUID, A2DP_SINK_UUID, A2DP_UUID)
 TRANSPORT_IFACE = "org.bluez.MediaTransport1"
 FLAG_FILE = os.path.join(RUNTIME_DIR, "phone-audio")
-SETTLE_MS = 1500
-CLOSE_TRIES = 4
+# First close on the next main-loop turn, then once a second while the
+# transport is still there. One timer only: a burst of signals must not
+# stack closes, and a BlueZ error must not tighten this into a spin.
+FIRST_MS = 0
+RECHECK_MS = 1000
 
 
 def wanted(path=FLAG_FILE):
@@ -76,9 +80,11 @@ def disconnect(bus, device):
 
 
 class Guard:
-    """Closes the speaker link the iPhone (or WirePlumber) opens on its own.
+    """Closes the speaker link the iPhone opens on its own, and keeps closing it.
 
-    Only the saved iPhone is watched. Other devices keep their audio.
+    Only the saved iPhone is watched. Other devices keep their audio. One
+    timer is armed at a time. It fires on the next turn, then every second
+    while an A2DP transport for that phone still exists and Phone audio is off.
     """
 
     def __init__(self, bus, log, is_pinned=bluez.is_pinned, wanted=wanted, set_wanted=set_wanted,
@@ -89,22 +95,27 @@ class Guard:
         self.wanted = wanted
         self.set_wanted = set_wanted
         self.drop = drop or self._drop
-        # A close sent while the iPhone is still setting the link up is
-        # accepted and then ignored, so wait for it to settle and check.
-        self.schedule = schedule or (lambda fn: GLib.timeout_add(SETTLE_MS, lambda: (fn(), False)[1]))
+        self.schedule = schedule or self._schedule
         self.still_open = still_open or self._still_open
-        self.devices = {}       # device path -> address
+        self.devices = {}          # device path -> address
+        self.transport_uuids = {}  # transport path -> uuid
         self.subscriptions = []
+        self._timer = None
+        self._delay_ms = FIRST_MS
+        self._leash_device = ""
 
     def start(self):
         # A new session starts with the speaker off.
         self.set_wanted(False)
         sub = self.bus.signal_subscribe
+        props = "org.freedesktop.DBus.Properties"
         self.subscriptions = [
             sub(bluez.BLUEZ, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", None, None,
                 Gio.DBusSignalFlags.NONE, self._on_added, None),
-            sub(bluez.BLUEZ, "org.freedesktop.DBus.Properties", "PropertiesChanged", None,
-                bluez.DEVICE_IFACE, Gio.DBusSignalFlags.NONE, self._on_props, None),
+            sub(bluez.BLUEZ, props, "PropertiesChanged", None,
+                bluez.DEVICE_IFACE, Gio.DBusSignalFlags.NONE, self._on_device, None),
+            sub(bluez.BLUEZ, props, "PropertiesChanged", None,
+                TRANSPORT_IFACE, Gio.DBusSignalFlags.NONE, self._on_transport, None),
         ]
         try:
             objects = bluez.managed_objects(self.bus)
@@ -112,18 +123,22 @@ class Guard:
             self.log(f"phone audio guard: {error}")
             return
         for path, ifaces in objects.items():
-            props = ifaces.get(bluez.DEVICE_IFACE)
-            if props:
-                self.devices[path] = props.get("Address", "")
+            device = ifaces.get(bluez.DEVICE_IFACE)
+            if device:
+                self.devices[path] = device.get("Address", "")
         for path, ifaces in objects.items():
-            props = ifaces.get(TRANSPORT_IFACE)
-            if props is not None:
-                self.transport_added(path, props)
+            transport = ifaces.get(TRANSPORT_IFACE)
+            if transport is not None:
+                self.transport_added(path, transport)
 
     def stop(self):
         for sid in self.subscriptions:
             self.bus.signal_unsubscribe(sid)
         self.subscriptions = []
+        self._timer = None
+
+    def _schedule(self, delay_ms, fn):
+        return GLib.timeout_add(delay_ms, lambda: (fn(), False)[1])
 
     def _on_added(self, _conn, _sender, _path, _iface, _member, params, _data):
         path, ifaces = params.unpack()
@@ -132,43 +147,96 @@ class Guard:
         if TRANSPORT_IFACE in ifaces:
             self.transport_added(path, ifaces[TRANSPORT_IFACE])
 
-    def _on_props(self, _conn, _sender, path, _iface, _member, params, _data):
+    def _on_device(self, _conn, _sender, path, _iface, _member, params, _data):
         _name, changed, _invalid = params.unpack()
         if "Connected" in changed:
             self.device_connected(path, bool(changed["Connected"]))
 
+    def _on_transport(self, _conn, _sender, path, _iface, _member, params, _data):
+        _name, changed, invalid = params.unpack()
+        if "State" in changed or "State" in invalid:
+            self.transport_changed(path, changed)
+
     def _owner(self, transport_path, props):
-        device = str(props.get("Device", "")) or transport_path.rsplit("/", 1)[0]
+        device = str(props.get("Device", "")) or transport_path.split("/sep", 1)[0]
+        if device == transport_path:
+            device = transport_path.rsplit("/", 1)[0]
         return device, self.devices.get(device, "")
 
-    def transport_added(self, path, props):
-        if not is_a2dp(props):
-            return
+    def _remember(self, path, props):
+        uuid = str(props.get("UUID", "") or self.transport_uuids.get(path, ""))
+        if uuid:
+            self.transport_uuids[path] = uuid
+        return uuid
+
+    def _pinned(self, path, props):
+        uuid = self._remember(path, props)
+        if not uuid or not is_a2dp({"UUID": uuid}):
+            return ""
         device, address = self._owner(path, props)
         if not address or not self.is_pinned(address):
-            return
+            return ""
+        return device
+
+    def transport_added(self, path, props):
+        device = self._pinned(path, props)
+        if device:
+            self._arm(device)
+
+    def transport_changed(self, path, changed):
+        props = dict(changed)
+        if "UUID" not in props and path in self.transport_uuids:
+            props["UUID"] = self.transport_uuids[path]
+        device = self._pinned(path, props)
+        if device:
+            self._arm(device)
+
+    def _arm(self, device):
+        """One leash. A second signal while it is waiting does not add another."""
         if self.wanted():
             return
-        self.log("iPhone opened the speaker link while Phone audio is off; closing it")
-        self.schedule(lambda: self._close(device, CLOSE_TRIES))
-
-    def _close(self, device, tries):
-        if self.wanted():
+        self._leash_device = device
+        if self._timer:
             return
-        self.drop(device)
-        if tries > 1:
-            self.schedule(lambda: self._recheck(device, tries - 1))
+        delay = self._delay_ms
+        self._delay_ms = RECHECK_MS
+        if delay == FIRST_MS:
+            self.log("iPhone opened the speaker link while Phone audio is off; closing it")
+        self._timer = self.schedule(delay, self._tick)
 
-    def _recheck(self, device, tries):
-        if self.still_open(device):
-            self.log("speaker link is still open; closing it again")
-            self._close(device, tries)
+    def _tick(self):
+        self._timer = None
+        if self.wanted():
+            self._delay_ms = FIRST_MS
+            return
+        device = self._leash_device
+        if not self._is_open(device):
+            self._delay_ms = FIRST_MS
+            return
+        try:
+            self.drop(device)
+        except bluez.BluetoothError as error:
+            # Wait out the second. Trying again in this turn is how a stuck
+            # BlueZ call turns into a spin.
+            self.log(f"could not close the speaker link: {error}")
+        if self.wanted() or not self._is_open(device):
+            self._delay_ms = FIRST_MS
+            return
+        self._arm(device)
+
+    def _is_open(self, device_path):
+        try:
+            return bool(device_path) and bool(self.still_open(device_path))
+        except bluez.BluetoothError as error:
+            self.log(f"could not check the speaker link: {error}")
+            # Assume it is still there and try once more, a second from now.
+            return True
 
     def _still_open(self, device_path):
-        try:
-            return bool(transports(bluez.managed_objects(self.bus), device_path))
-        except bluez.BluetoothError:
-            return False
+        # Let a BlueZ error reach _is_open. That path treats it as "still
+        # there" and tries again a second later, so one failed lookup neither
+        # gives up nor retries in this same turn.
+        return bool(transports(bluez.managed_objects(self.bus), device_path))
 
     def device_connected(self, device_path, connected):
         if connected:
