@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.dankestrick.omaiphone",
   "name": "OmaiPhone",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Dankestrick",
   "license": "MIT",
   "description": "Your iPhone on Omarchy over Bluetooth: take and make calls with the PC's microphone and speakers, read and send texts, see the iPhone's notifications, control its music and check its battery. No app on the phone, no cloud.",
