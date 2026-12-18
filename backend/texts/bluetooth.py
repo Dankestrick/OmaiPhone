@@ -541,7 +541,20 @@ class BluetoothSession:
                 self._relinking = True
                 self._track(self._relink())
             return
-        self._track(self._safe_reconnect())
+        self._track(self._first_link())
+
+    async def _first_link(self) -> None:
+        """Open the message link once, and keep trying if that fails.
+
+        Right after the service starts or the PC resumes, the iPhone often
+        refuses the first session. The link was never up, so no session loss
+        will call _relink: start it here, or texts stay down until Connect.
+        """
+        await self._safe_reconnect()
+        if self._map_path or self.state == "not_paired" or self._relinking:
+            return
+        self._relinking = True
+        await self._relink()
 
     async def reconnect(self) -> None:
         """Try the message link again. Used after the iPhone switches are turned on."""

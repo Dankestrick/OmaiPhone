@@ -252,6 +252,52 @@ class RelinkTests(unittest.TestCase):
         asyncio.run(run())
         self.assertEqual(self.reconnects, 1)
 
+    def test_arm_keeps_trying_when_the_first_try_fails(self):
+        # After a resume the iPhone often refuses the first MAP session.
+        # The link was never up, so no session loss will start the retries.
+        self.session._map_path = ""
+        self.session.state = "phone_nearby"
+        tries = []
+
+        async def reconnect():
+            tries.append(1)
+            if len(tries) == 1:
+                return   # refused: _connect_saved shows the error and returns
+            self.session._map_path = NEW_SESSION
+            self.session.state = "connected"
+
+        self.session._safe_reconnect = reconnect
+
+        async def run():
+            self.session._arm_link()
+            while self.session._tasks:
+                await asyncio.gather(*list(self.session._tasks))
+
+        asyncio.run(run())
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(self.session._map_path, NEW_SESSION)
+        self.assertEqual(self.session._flap_gate.bumps, 0)
+        self.assertFalse(self.session._relinking)
+
+    def test_arm_does_not_retry_once_the_bond_is_gone(self):
+        self.session._map_path = ""
+        tries = []
+
+        async def reconnect():
+            tries.append(1)
+            self.session.state = "not_paired"
+
+        self.session._safe_reconnect = reconnect
+
+        async def run():
+            self.session._arm_link()
+            while self.session._tasks:
+                await asyncio.gather(*list(self.session._tasks))
+
+        asyncio.run(run())
+        self.assertEqual(len(tries), 1)
+        self.assertFalse(self.session._relinking)
+
 
 def _sleeps_before(marker, timeline):
     groups = []
