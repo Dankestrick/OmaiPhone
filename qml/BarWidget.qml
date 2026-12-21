@@ -1209,14 +1209,20 @@ Panel {
             font.pixelSize: Style.font.bodySmall
           }
 
-          Repeater {
+          ListView {
             id: mutedList
+            visible: count > 0
+            width: parent.width
+            height: Math.min(contentHeight, Style.space(120))
+            clip: true
+            spacing: Style.space(4)
+            boundsBehavior: Flickable.StopAtBounds
             model: root.svc ? root.svc.mutedApps : []
 
             delegate: Item {
               id: mutedApp
               required property var modelData
-              width: parent ? parent.width : 0
+              width: mutedList.width
               implicitHeight: unmuteButton.implicitHeight
 
               Text {
