@@ -89,6 +89,26 @@ def mirror_enabled(config):
     return config.get("mirror", False) is True
 
 
+def muted_apps(config):
+    """Apps listed without a pop-up, as [{"id", "name"}] sorted by name. The name is
+    remembered when the app is muted: it may have no notification on the phone now."""
+    names = config.get("mirrorMutedNames", {})
+    apps = [{"id": app, "name": names.get(app) or app} for app in config.get("mirrorMutedApps", [])]
+    return sorted(apps, key=lambda app: app["name"].casefold())
+
+
+def set_app_muted(config, app, muted, name=""):
+    """Change `config` in place."""
+    apps = [other for other in config.get("mirrorMutedApps", []) if other != app]
+    names = {key: value for key, value in config.get("mirrorMutedNames", {}).items() if key in apps}
+    if muted:
+        apps.append(app)
+        if name:
+            names[app] = " ".join(str(name).replace("\x00", "").split())[:80]
+    config["mirrorMutedApps"] = apps
+    config["mirrorMutedNames"] = names
+
+
 def should_toast(notification, config):
     """Whether a desktop notification pops up for it."""
     if config.get("mirrorToasts", True) is False:

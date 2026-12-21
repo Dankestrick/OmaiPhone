@@ -80,6 +80,19 @@ class ToastRuleTests(unittest.TestCase):
         self.assertFalse(notifications.should_toast(notification(1, appId="x"), {"mirrorToasts": False}))
         self.assertFalse(notifications.should_toast(notification(1, appId="x"), {"mirrorMutedApps": ["x"]}))
 
+    def test_muting_an_app_remembers_its_name(self):
+        config = {}
+        notifications.set_app_muted(config, "ph.telegra.Telegraph", True, "Telegram")
+        notifications.set_app_muted(config, "com.example.app", True)
+        notifications.set_app_muted(config, "ph.telegra.Telegraph", True, "Telegram")
+        self.assertEqual(notifications.muted_apps(config), [{"id": "com.example.app", "name": "com.example.app"},
+                                                            {"id": "ph.telegra.Telegraph", "name": "Telegram"}])
+        self.assertFalse(notifications.should_toast(notification(1, appId="ph.telegra.Telegraph"), config))
+        notifications.set_app_muted(config, "ph.telegra.Telegraph", False)
+        self.assertTrue(notifications.should_toast(notification(1, appId="ph.telegra.Telegraph"), config))
+        self.assertEqual([app["id"] for app in notifications.muted_apps(config)], ["com.example.app"])
+        self.assertEqual(config["mirrorMutedNames"], {})
+
     def test_toast_text(self):
         self.assertEqual(notifications.toast_text(notification(1, subtitle="Family")),
                          ("Messages", "Mum", "Family\nCall me back"))
@@ -397,6 +410,25 @@ class ControlTests(unittest.TestCase):
         self.assertIn("clear 1 notifications", text)
         self.assertEqual(fake.calls, [("media", "next"), ("media", "pause"), ("dismiss", 4), ("dismiss", 9),
                                       ("dismiss", 4)])
+
+    def test_cli_mute_takes_the_name_from_the_list(self):
+        import subprocess
+        cli = os.path.join(os.path.dirname(__file__), "..", "backend", "omaiphone-ctl")
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=self.private_bus.get_bus_address(),
+                   XDG_CONFIG_HOME=tempfile.mkdtemp(), XDG_RUNTIME_DIR=tempfile.mkdtemp())
+        store = notifications.Store()
+        store.apply(notification(1, appId="ph.telegra.Telegraph", app="Telegram"))
+        notifications.write_state(notifications.snapshot(True, "ready", store=store),
+                                  os.path.join(env["XDG_RUNTIME_DIR"], "omaiphone", "mirror.json"))
+
+        def muted(action):
+            subprocess.run([cli, "mirror", action, "ph.telegra.Telegraph"], env=env, check=True,
+                           capture_output=True, timeout=20)
+            with open(os.path.join(env["XDG_CONFIG_HOME"], "omaiphone", "config.json")) as handle:
+                return notifications.muted_apps(json.load(handle))
+
+        self.assertEqual(muted("mute"), [{"id": "ph.telegra.Telegraph", "name": "Telegram"}])
+        self.assertEqual(muted("unmute"), [])
 
     def test_cli_says_when_the_service_is_not_running(self):
         import subprocess
