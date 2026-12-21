@@ -64,6 +64,8 @@ Item {
   readonly property var mirror: status && status.mirror ? status.mirror : null
   readonly property bool mirrorOn: !!(mirror && mirror.enabled)
   readonly property var inbox: mirror && mirror.notifications ? mirror.notifications : []
+  // Apps whose notifications are listed without a pop-up: [{id, name}]
+  readonly property var mutedApps: status && status.mutedApps ? status.mutedApps : []
   readonly property var media: mirror && mirror.media ? mirror.media : null
   // The iPhone plays through this PC only while this is on. It turns itself off
   // when the phone leaves, on Disconnect and on restart.
@@ -102,6 +104,8 @@ Item {
 
   function setPhoneAudio(on) { run(["phone-audio", on ? "on" : "off"]) }
   function setSetting(key, on) { run(["setting", key, on ? "on" : "off"]) }
+  function appMuted(appId) { return mutedApps.some(function(app) { return app.id === appId }) }
+  function setAppMuted(appId, on) { run(["mirror", on ? "mute" : "unmute", String(appId)]) }
   function refreshContacts() { if (!contactsProcess.running) contactsProcess.running = true }
   function refreshHistory() { if (!historyProcess.running) historyProcess.running = true }
   function syncHistory() { if (!syncHistoryProcess.running) syncHistoryProcess.running = true }

@@ -1198,6 +1198,60 @@ Panel {
             onClicked: root.svc.setSetting("mirrorToasts", !checked)
           }
 
+          Text {
+            visible: mutedList.count > 0
+            width: parent.width
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: "Muted apps: listed in Alerts, no pop-ups."
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          ListView {
+            id: mutedList
+            visible: count > 0
+            width: parent.width
+            height: Math.min(contentHeight, Style.space(120))
+            clip: true
+            spacing: Style.space(4)
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.svc ? root.svc.mutedApps : []
+
+            delegate: Item {
+              id: mutedApp
+              required property var modelData
+              width: mutedList.width
+              implicitHeight: unmuteButton.implicitHeight
+
+              Text {
+                anchors.left: parent.left
+                anchors.right: unmuteButton.left
+                anchors.rightMargin: Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: mutedApp.modelData.name
+                color: root.fg
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                elide: Text.ElideRight
+              }
+
+              Button {
+                id: unmuteButton
+                anchors.right: parent.right
+                iconText: "󰂚"
+                text: "Unmute"
+                foreground: root.fg
+                fontFamily: root.fontFamily
+                fontSize: Style.font.bodySmall
+                bordered: true
+                onClicked: root.svc.setAppMuted(mutedApp.modelData.id, false)
+              }
+            }
+          }
+
           PanelSectionHeader { text: "IPHONE"; foreground: root.fg; fontFamily: root.fontFamily }
 
           InfoRow { label: "Battery"; value: root.svc && root.svc.battery !== null ? root.svc.battery + "%" : "—" }
@@ -1406,6 +1460,9 @@ Panel {
   component NotificationRow: Rectangle {
     id: note
     property var entry: ({})
+    // Texts pop up through Messages, so muting Apple's app here would do nothing.
+    readonly property bool canMute: !!entry.appId && entry.appId !== "com.apple.MobileSMS"
+    readonly property bool muted: !!root.svc && root.svc.appMuted(entry.appId)
     height: noteColumn.implicitHeight + Style.space(12)
     radius: Math.min(Style.cornerRadius, Style.space(4))
     color: Util.alpha(root.fg, noteHover.hovered ? 0.09 : 0.05)
@@ -1418,7 +1475,7 @@ Panel {
       anchors.right: parent.right
       anchors.top: parent.top
       anchors.margins: Style.space(6)
-      anchors.rightMargin: note.entry.canDismiss ? dismissButton.width + Style.space(8) : Style.space(6)
+      anchors.rightMargin: noteActions.width + Style.space(8)
       spacing: Style.space(1)
 
       Text {
@@ -1457,17 +1514,30 @@ Panel {
       }
     }
 
-    PanelActionButton {
-      id: dismissButton
-      visible: note.entry.canDismiss === true
+    Row {
+      id: noteActions
       anchors.right: parent.right
       anchors.rightMargin: Style.space(2)
       anchors.verticalCenter: parent.verticalCenter
-      iconText: "󰅖"
-      tooltipText: "Clear on the iPhone"
-      foreground: root.fg
-      fontFamily: root.fontFamily
-      onClicked: root.run(["mirror", "dismiss", String(note.entry.uid)])
+
+      PanelActionButton {
+        visible: note.canMute
+        iconText: note.muted ? "󰂛" : "󰂚"
+        tooltipText: (note.muted ? "Unmute " : "Mute ") + (note.entry.app || "this app")
+          + (note.muted ? "" : ": keep it in this list without pop-ups")
+        foreground: note.muted ? root.dim : root.fg
+        fontFamily: root.fontFamily
+        onClicked: root.svc.setAppMuted(note.entry.appId, !note.muted)
+      }
+
+      PanelActionButton {
+        visible: note.entry.canDismiss === true
+        iconText: "󰅖"
+        tooltipText: "Clear on the iPhone"
+        foreground: root.fg
+        fontFamily: root.fontFamily
+        onClicked: root.run(["mirror", "dismiss", String(note.entry.uid)])
+      }
     }
   }
 

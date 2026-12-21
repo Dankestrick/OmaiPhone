@@ -146,6 +146,8 @@ def collect_status(mask_numbers=False):
     config = audio.load_config()
     status["settings"] = {key: bool(config.get(key, default)) if isinstance(config.get(key, default), bool) else default
                           for key, default in SETTINGS.items()}
+    # Diagnostics do not say which apps are on the phone.
+    status["mutedApps"] = [] if mask_numbers else notifications.muted_apps(config)
     # The background service is a child of the Omarchy shell; it owns this bus name while it runs.
     status["service"] = "active" if control.running() else "inactive"
     status["capabilities"] = {
@@ -502,10 +504,9 @@ def cmd_mirror(args):
     if action in ("mute", "unmute"):
         if not args.target:
             raise UserError(f"which app? usage: omaiphone-ctl mirror {action} <app id> (see: mirror list)")
-        muted = [app for app in config.get("mirrorMutedApps", []) if app != args.target]
-        if action == "mute":
-            muted.append(args.target)
-        config["mirrorMutedApps"] = muted
+        name = next((n.get("app") for n in notifications.read_state()["notifications"]
+                     if n.get("appId") == args.target), "")
+        notifications.set_app_muted(config, args.target, action == "mute", name)
         audio.save_config(config)
         print(f"{args.target}: {'listed without a pop-up' if action == 'mute' else 'pops up again'}")
         return
@@ -546,9 +547,9 @@ def cmd_mirror(args):
     status["count"] = len(status["notifications"])
     print(f"iPhone notifications: {mirror_summary(status)}")
     print(f"Pop-ups: {'on' if config.get('mirrorToasts', True) is not False else 'off'}")
-    muted = config.get("mirrorMutedApps", [])
+    muted = notifications.muted_apps(config)
     if muted:
-        print("Without pop-up: " + ", ".join(muted))
+        print("Without pop-up: " + ", ".join(app["id"] for app in muted))
 
 
 def cmd_setting(args):
